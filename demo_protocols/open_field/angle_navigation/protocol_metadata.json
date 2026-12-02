@@ -1,0 +1,57 @@
+{
+  "protocol_id": "angle_navigation",
+  "arena_id": "open_field",
+  "description": "DEMO. The rat navigates to a target feeder. Every frame is scored on whether its heading points at that feeder.",
+  "camera_params": {
+    "width": 1280,
+    "height": 720,
+    "fps": 30
+  },
+  "services_params": {
+    "controller_window_ms": 100
+  },
+  "environment_params": {
+    "zones": [
+      {
+        "id": "arena",
+        "entity": "static",
+        "shape": "circle",
+        "margin_param": "wall_margin_px",
+        "margin_type": "concentric_inner",
+        "quantity": 1
+      },
+      {
+        "id": "feeder",
+        "entity": "reward",
+        "shape": "point",
+        "margin_param": "feeder_radius_approach_px",
+        "margin_type": "concentric_outer",
+        "quantity": 4
+      },
+      {
+        "id": "sound",
+        "entity": "stimulus",
+        "shape": "external",
+        "quantity": 1
+      }
+    ],
+    "stimulus_params": [
+      {
+        "id": "sound",
+        "duration": "adaptable",
+        "power_db": 60
+      }
+    ],
+    "reward_params": [
+      {
+        "id": "feeder",
+        "reward_type": "water"
+      }
+    ]
+  },
+  "thresholds": {
+    "feeder_radius_approach_px": 40,
+    "delta_correct_angle_deg": 20,
+    "wall_margin_px": 40
+  }
+}

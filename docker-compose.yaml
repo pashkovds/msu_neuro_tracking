@@ -1,0 +1,290 @@
+name: videoserver-mwe
+
+# Two scenarios, one Compose profile each. Every service belongs to exactly one,
+# so a plain `docker compose up` with no profile starts nothing:
+#
+#   recording   run experiments: server, controller, panel
+#                   docker compose --profile recording up
+#   retrieval   browse, play back and export recordings: data_retrieval_api
+#                   docker compose --profile retrieval up -d      # http://localhost:8001
+#   gui         the OpenCV live view, on its own: not part of a scenario
+#                   docker compose up -d gui
+#
+# `gui` has a profile of its own because the experiment-server web GUI is the
+# operator live view. This is the host-side fallback, wanted occasionally rather than
+# every run, and it needs X11 on the capture host. Naming it starts it -
+# Compose enables a named service's profile for you - and it depends on
+# nothing, so it never drags a second server up with it.
+#
+# Both on one machine: --profile recording --profile retrieval. To make a rig's
+# usual scenario the default for every command (up, build, down), set
+# COMPOSE_PROFILES=recording (or retrieval, or recording,retrieval) in .env.
+# Naming a service (`docker compose up -d controller`, `run ... server`) works
+# without a profile.
+#
+# Services:
+#   server       - opens the USB camera (or a video file), runs YOLO pose,
+#                  serves /control + /stream over WS  (PRODUCTION mode)
+#   controller   - mock experiment_controller: an arena map with the rat, the
+#                  feeders and its verdict; pushes averaged verdicts and takes
+#                  the target feeder on ws://localhost:8002
+#   gui          - mock experiment_gui: shows the frame with keypoints drawn
+#   panel        - CONTROL PANEL: picks the capture source and tunes focus /
+#                  brightness. Comes up with the rest of `recording`, so one
+#                  command is all that is needed. Writes .env + config/camera.json
+#                  back to the host - see the `user:` note on the service.
+#   data_retrieval_api
+#                - RETRIEVAL API and ARCHIVE WEB UI (Stages 5-6):
+#                  http://localhost:8001 - browse, play back with keypoints,
+#                  export, refresh from the bucket; plus the S8 endpoints.
+#                  Its own process and image, so reading archives never
+#                  competes with inference.
+#
+# Focus calibration used to be a fourth image (an opt-in `maintenance` profile,
+# and before that a capture mode of the server's
+# on the ultralytics base). The panel replaced it: same camera.json, no capture
+# restart, and brightness as well as focus. maintenance/maintenance.py survives
+# as a native script for the one case the panel cannot reach - no server running
+# at all - but it no longer has a service or an image here.
+#
+# The panel writes config/camera.json, which is mounted read-only into `server`
+# below and re-read while the server runs - so focus and brightness change
+# without a restart. Source selection is the other half and works differently:
+# it goes through POST /config *and* .env, because Compose only reads .env when
+# the container is created, so a write there reaches the next boot and nothing
+# else. Hence the panel's separate Apply / Save buttons.
+#
+# On Windows/macOS the X11 passthrough does not work, so run the panel on the
+# host instead:  python clients/panel.py
+#
+# Linux host only: USB passthrough + X11 windows. On Windows/macOS run the
+# python files natively instead (see README).
+
+x-x11: &x11
+  environment:
+    - DISPLAY=${DISPLAY:-:0}
+    - SERVER_URL=${SERVER_URL:-ws://server:8000}
+  volumes:
+    - /tmp/.X11-unix:/tmp/.X11-unix
+  depends_on:
+    - server
+
+services:
+  server:
+    profiles: [recording]
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    env_file:
+      # cp .env.example .env  and fill in the S3 keys. This is also where the
+      # Stage 4 archive settings come from - LOAD_RECORDS_TO_S3, RECORDER_ID,
+      # S3_BUCKET - so they need no entry below. The server is the only service
+      # that gets the whole file; the client containers get named variables by
+      # ${...} substitution instead, so S3 credentials never enter them.
+      - .env
+    environment:
+      - CAM_DEVICE=/dev/video0     # device path *inside* the container (do not change)
+      # The container runs as root, so anything it writes to the recordings
+      # mount lands on the host as root:root and needs sudo to move or delete.
+      # These hand the output back to you. Leave them blank and the recorder
+      # inherits the owner of ./recordings instead - which works as long as the
+      # directory exists on the host before the first `up`. If Docker created it
+      # (root-owned), it has nothing to inherit, so set them:
+      #     echo "RECORD_UID=$(id -u)" >> .env
+      #     echo "RECORD_GID=$(id -g)" >> .env
+      - RECORD_UID=${RECORD_UID:-}
+      - RECORD_GID=${RECORD_GID:-}
+      - RECORD_FILE_MODE=${RECORD_FILE_MODE:-}
+      - RECORD_DIR_MODE=${RECORD_DIR_MODE:-}
+      # Where the authored protocol is read from. Pinned to `s3` HERE rather
+      # than left to the code's default, and deliberately not ${PROTOCOL_SOURCE:-s3}:
+      # a container must not be able to fall into the demo route because a
+      # stray line turned up in someone's .env. `local` reads demo_protocols/
+      # and is for debugging and the test suites only - a session recorded
+      # against a demo protocol looks exactly like a real one afterwards.
+      # See demo_protocols/README.md.
+      - PROTOCOL_SOURCE=s3
+    # SOURCE_MODE (blank/ask) prompts for the source on startup. That needs an
+    # interactive console, which only `run` gives you:
+    #     docker compose run --rm --service-ports server
+    # Plain `docker compose up` has no TTY, so the prompt is skipped and the
+    # server starts IDLE: no camera opened, no frames served, waiting for a
+    # source. Choose one with `python clients/panel.py`, or set
+    # SOURCE_MODE=camera|file in .env for the `up` path.
+    devices:
+      # host camera -> container /dev/video0. Using SOURCE_MODE=file only and the
+      # host has no camera? Comment this line out (a missing device fails `up`).
+      - ${CAM_DEVICE:-/dev/video0}:/dev/video0
+    volumes:
+      # pre-recorded videos: put files under ./media (or set VIDEO_DIR) on the
+      # host; then point VIDEO_PATH at /media/<file> in .env
+      - ${VIDEO_DIR:-./media}:/media:ro
+      # camera.json written by the panel; read-only here
+      - ./config:/app/config:ro
+      # ...except the feeders (static_keypoints.md), which the server itself
+      # writes on PUT /static_keypoints. A DIRECTORY, not the file: the save
+      # is an atomic rename, which a single-file bind mount cannot take. The
+      # directory is committed (config/arena/.gitkeep) so Docker never has to
+      # create it as root; the server hands what it writes to the host user.
+      - ./config/arena:/app/config/arena
+      # Stage 3 recordings: video parts, Parquet chunks, journal, manifests.
+      # MUST be a host mount - a recording that lives only in the container's
+      # own layer is destroyed by `docker compose down`.
+      - ${RECORD_DIR_HOST:-./recordings}:/app/recordings
+    ipc: host
+    ports:
+      - "8000:8000"
+    # GPU on by default - needs an NVIDIA GPU + nvidia-container-toolkit on the host.
+    # No GPU? Comment this block out (inference falls back to CPU: slower, still works).
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - capabilities: [gpu]
+              count: all
+
+  controller:
+    profiles: [recording]
+    build:
+      context: .
+      dockerfile: clients/Dockerfile
+    <<: *x11
+    # The x11 anchor sets DISPLAY + SERVER_URL; naming `environment` here
+    # REPLACES that list rather than extending it, so both are repeated.
+    # These come from .env by ${...} substitution rather than an
+    # env_file, which would hand this container the S3 credentials it has
+    # no use for.
+    # SERVER_URL: blank = the server on this PC. Set it to run the
+    # controller on another PC than the server:
+    #   docker compose --profile recording up -d --no-deps controller
+    # (--no-deps, or depends_on starts a second server here too).
+    environment:
+      - DISPLAY=${DISPLAY:-:0}
+      - SERVER_URL=${SERVER_URL:-ws://server:8000}
+      - DELTA_ANGLE=${DELTA_ANGLE:-20}
+      # the target feeder at startup (blank = no target, nothing judged);
+      # set_target on the heading API changes it while running
+      - TARGET_FEEDER=${TARGET_FEEDER:-}
+      - HEADING_NECK_FALLBACK=${HEADING_NECK_FALLBACK:-1}
+      # how close to the arena circle counts as near_wall, in camera pixels.
+      # The gui below gets the same value so the zone it draws is the zone
+      # the messages talk about.
+      - WALL_MARGIN_PX=${WALL_MARGIN_PX:-40}
+      - CONTROLLER_MAP_WIDTH=${CONTROLLER_MAP_WIDTH:-640}
+      # startup value only - the server sends its live one with every
+      # frame, so the panel can retune this without restarting anything
+      - VIS_MIN=${VIS_MIN:-0.25}
+      # heading API: averaged heading / diff / CORRECT|INCORRECT every
+      # CONTROLLER_PUBLISH_MS, and set_target commands. It listens on every interface inside the
+      # container; the ports line below decides who can reach it.
+      - CONTROLLER_API_HOST=0.0.0.0
+      - CONTROLLER_API_PORT=8002
+      - CONTROLLER_PUBLISH_MS=${CONTROLLER_PUBLISH_MS:-100}
+    # unauthenticated, so this host only unless CONTROLLER_API_BIND=0.0.0.0
+    ports:
+      - "${CONTROLLER_API_BIND:-127.0.0.1}:${CONTROLLER_API_PORT:-8002}:8002"
+    command: python /app/controller.py
+
+  # Its own profile, not `recording`: the web GUI lives in experiment-server
+  # and this is the fallback, so it should not open a window on every run.
+  # `docker compose up -d gui` starts it, without --profile and without
+  # --no-deps: see the volumes note below.
+  gui:
+    profiles: [gui]
+    build:
+      context: .
+      dockerfile: clients/Dockerfile
+    # NOT the x11 anchor: that carries `depends_on: server`, and a service
+    # launched on its own should not bring a capture server up with it - the
+    # usual reason to start this window is to look at a server already
+    # running, often on another PC (SERVER_URL). Without the dependency
+    # `docker compose up -d gui` starts exactly this one container and no
+    # `--no-deps` is needed. The anchor's volumes are inlined instead.
+    #
+    # It also cannot inherit it any more: `server` is in the `recording`
+    # profile, so with only `gui` enabled the dependency names a service that
+    # is not in the project and Compose refuses the file outright.
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix
+    # VIS_MIN is the startup value for which
+    # keypoints to draw; the live one arrives in every frame header, so
+    # this window and the controller always agree on the same floor.
+    # SERVER_URL as for the controller: another PC's server, with --no-deps.
+    environment:
+      - DISPLAY=${DISPLAY:-:0}
+      - SERVER_URL=${SERVER_URL:-ws://server:8000}
+      - VIS_MIN=${VIS_MIN:-0.25}
+      # drawn as a dashed circle inside the arena: the near-wall zone the
+      # controller reports. The same value as the controller above, or the
+      # two would disagree about where that zone is.
+      - WALL_MARGIN_PX=${WALL_MARGIN_PX:-40}
+    command: python /app/gui.py
+
+  # CONTROL PANEL - pick the capture source and tune focus/brightness, so
+  # `--profile recording up` comes up with everything you need and no second
+  # command. Its own image (clients/Dockerfile.panel): tkinter, nothing else.
+  #
+  # Unlike gui/controller this one WRITES to the host, which is what the extra
+  # mounts and the `user:` line below are about.
+  panel:
+    profiles: [recording]
+    build:
+      context: .
+      dockerfile: clients/Dockerfile.panel
+    environment:
+      - DISPLAY=${DISPLAY:-:0}
+      - SERVER_URL=ws://server:8000
+    # Files the panel edits land on the host, so it must not run as root - a
+    # root-written .env is one you then need sudo to edit back. Same UID/GID as
+    # the recordings mount uses; blank leaves it as root, which works but hands
+    # you root-owned config. Set them once:
+    #     echo "RECORD_UID=$(id -u)" >> .env
+    #     echo "RECORD_GID=$(id -g)" >> .env
+    user: "${RECORD_UID:-0}:${RECORD_GID:-0}"
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix
+      # .env is mounted as a FILE, so the panel's write-tmp-then-rename cannot
+      # work on it directly (rename across the mount boundary fails). It writes
+      # through the directory mount below instead - this entry is what makes
+      # the file visible at the path the image's PANEL_ENV_FILE points at.
+      - ./.env:/app/.env
+      - ./.env.example:/app/.env.example:ro
+      # camera.json: writable here, read-only for `server` (which only reads it)
+      - ./config:/app/config
+      # the same folder `server` sees at /media, so the file picker's paths are
+      # already the paths the server will be given - no translation to get wrong
+      - ${VIDEO_DIR:-./media}:/media:ro
+    depends_on:
+      - server
+
+  # RETRIEVAL API (Stages 5-6). Exports, "Refresh from bucket", the S8 read
+  # endpoints and everything the archive web UI asks, on :8001. Gets the whole
+  # .env - it needs the S3 credentials to read the bucket and sign playback
+  # URLs - which is exactly why the page asks it instead of holding them.
+  data_retrieval_api:
+    profiles: [retrieval]
+    build:
+      context: .
+      dockerfile: data_retrieval_api/Dockerfile
+    env_file:
+      - .env
+    environment:
+      # fixed inside the container; API_PORT in .env only moves the host side
+      - API_PORT=8001
+      - RECORD_DIR=/app/recordings
+      - EXPORT_DIR=/app/exports
+      # so job status can show the operator a path on THEIR machine
+      - EXPORT_DIR_HOST=${EXPORT_DIR_HOST:-./exports}
+    # Exports land on the host, so like the panel it must not write as root.
+    user: "${RECORD_UID:-0}:${RECORD_GID:-0}"
+    volumes:
+      # read AND written: syncs from the bucket are recorded in the catalog
+      - ${RECORD_DIR_HOST:-./recordings}:/app/recordings
+      - ${EXPORT_DIR_HOST:-./exports}:/app/exports
+    ports:
+      # The archive web UI and the API, one port: http://localhost:8001 .
+      # 127.0.0.1 by default. API_BIND=0.0.0.0 opens it to the network: there
+      # is NO login, so anyone who can reach the port can watch every recording
+      # and start exports. Trusted lab network or VPN only.
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-8001}:8001"
+

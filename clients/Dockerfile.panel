@@ -1,0 +1,37 @@
+# The control panel. Deliberately NOT the shared client image: the panel needs
+# tkinter and nothing else - no OpenCV, no numpy, no websockets - so it gets its
+# own ~60 MB layer rather than dragging those in.
+#
+# No catalog access and no S3: recordings are browsed, played and exported in
+# the archive web UI (served by data_retrieval_api, Stage 6), which the panel
+# only links to.
+#
+# python:*-slim already has the _tkinter extension compiled in; what it lacks is
+# the Tcl/Tk shared libraries, so `import tkinter` dies on a missing
+# libtk8.6.so. libtk8.6 supplies both (it pulls libtcl8.6 with it). That is the
+# whole dependency - `python3-tk` also works but installs a second Debian
+# CPython this image never runs.
+FROM python:3.11-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libtk8.6 \
+      libx11-6 libxext6 libxft2 libxss1 fonts-dejavu-core \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+# panel.py is the window; the modules beside it are its settings, transport,
+# persistence and capture controls - all imported flat from /app
+COPY shared/envfile.py clients/panel.py clients/panel_settings.py \
+     clients/panel_http.py clients/panel_store.py clients/capture_controls.py \
+     clients/settings_controls.py clients/panel_fields.py \
+     clients/panel_devices.py clients/panel_layout.py /app/
+
+# The panel writes .env and config/camera.json, which are bind-mounted from the
+# host. Paths are passed in rather than derived from __file__, because the flat
+# /app layout has no repo tree to derive them from. See docker-compose.yaml.
+ENV PANEL_ENV_FILE=/app/.env \
+    PANEL_ENV_TEMPLATE=/app/.env.example \
+    PANEL_CAMERA_CONFIG=/app/config/camera.json \
+    VIDEO_DIR=/media
+
+CMD ["python", "/app/panel.py"]

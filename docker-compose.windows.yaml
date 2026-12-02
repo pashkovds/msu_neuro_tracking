@@ -1,0 +1,41 @@
+# Windows / macOS override: Docker Desktop has no /dev/video0 to map and no X11
+# display, so the camera device is dropped and the windowed services are parked
+# behind a profile that nothing starts.
+#
+#   docker compose -f docker-compose.yaml -f docker-compose.windows.yaml --profile recording up
+#   python clients/panel.py        # on the host, in a second terminal
+#
+#   docker compose -f docker-compose.yaml -f docker-compose.windows.yaml --profile retrieval up -d
+#
+# In the recording profile only `server` starts here: the windowed services
+# are moved to the x11 profile below.
+#
+# The panel run on the host edits ./.env and ./config directly and reaches the
+# server on localhost:8000. Recordings: http://localhost:8001 (data_retrieval_api).
+# For a real camera, run the server natively (README: Run natively).
+services:
+  server:
+    devices: !reset []
+    # No NVIDIA GPU reservation: without an NVIDIA adapter visible to WSL the
+    # container cannot even be created ("WSL environment detected but no
+    # adapters were found"). Inference runs on the CPU - slower, works.
+    # Have an NVIDIA GPU with a current Windows driver? Delete deploy and
+    # INFER_DEVICE below.
+    deploy: !reset {}
+    environment:
+      - INFER_DEVICE=cpu
+  # Nothing outside the containers opens recordings/catalog.sqlite any more (the
+  # archive web UI asks the API), so the catalog keeps SQLite's default WAL
+  # mode. If you run `python -m recorder ...` natively on Windows while these
+  # containers are up, set CATALOG_JOURNAL_MODE=DELETE for server and
+  # data_retrieval_api - WAL cannot be shared across Docker Desktop's file share.
+  # X11 windows cannot reach a Windows desktop from a container: without this
+  # they start, fail to open a display, and exit with nothing on screen.
+  # !override, not a plain list: Compose merges lists, which would leave them
+  # in the recording profile as well.
+  panel:
+    profiles: !override [x11]
+  gui:
+    profiles: !override [x11]
+  controller:
+    profiles: !override [x11]

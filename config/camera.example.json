@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "autofocus": true,
+  "focus": null,
+  "brightness": null,
+  "note": "Camera settings, applied live. Copy to camera.json and edit, or let the control panel (python clients/panel.py) write it. The server re-reads this file while running and pushes focus/brightness/autofocus onto the open camera, so changes take effect without a restart. null means 'leave the driver alone'; autofocus:true overrides focus. Frame size and FPS are NOT here - they cannot be changed on an open capture, so they stay in .env as CAM_WIDTH / CAM_HEIGHT / CAM_FPS."
+}

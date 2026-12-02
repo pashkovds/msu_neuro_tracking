@@ -1,0 +1,17 @@
+{
+  "arena_id": [
+    "open_field"
+  ],
+  "protocol_id": [
+    "angle_navigation"
+  ],
+  "rat_id": [
+    "KK4",
+    "KK8",
+    "KK3"
+  ],
+  "operator_id": [
+    "someone",
+    "grishenko"
+  ]
+}

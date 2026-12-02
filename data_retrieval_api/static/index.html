@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Recording archive</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%23275f8a'/><circle cx='8' cy='8' r='3.2' fill='white'/></svg>">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1>Recording archive</h1>
+    <p id="health" class="banner" role="alert" hidden></p>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" aria-label="Catalog">
+      <section class="card">
+        <button id="refresh" type="button">Refresh from bucket</button>
+        <p id="sync-msg" class="msg" role="status"></p>
+        <p id="catalog-info" class="muted small"></p>
+      </section>
+
+      <!-- the archive tree of s3_layout.md: arena / protocol / rat / session /
+           recording, with the rig on top because it cuts across the tree -->
+      <section class="card filters">
+        <label>Rig <select id="f-rig"></select></label>
+        <label>Arena <select id="f-arena"></select></label>
+        <label>Protocol <select id="f-protocol"></select></label>
+        <label>Rat <select id="f-rat"></select></label>
+        <div class="pair">
+          <label>From <select id="f-from"></select></label>
+          <label>To <select id="f-to"></select></label>
+        </div>
+      </section>
+
+      <section class="card experiments">
+        <h2>Sessions <span id="exp-count" class="muted"></span></h2>
+        <ul id="exp-list" role="listbox" aria-label="Sessions"></ul>
+        <button id="exp-more" type="button" class="link" hidden>Show more</button>
+      </section>
+
+      <section class="card selection">
+        <label>Recording <select id="f-rec" disabled><option>choose a session</option></select></label>
+        <p id="rec-note" class="msg small"></p>
+        <label>Camera <select id="f-cam" disabled></select></label>
+        <label>Analysis run <select id="f-run" disabled></select></label>
+      </section>
+    </aside>
+
+    <main>
+      <h2 id="title" class="title">Choose a recording</h2>
+      <p id="incomplete" class="banner warn" hidden></p>
+
+      <div id="stage" class="stage">
+        <!-- muted: recordings carry no audio, and a muted element may start playing
+             without a click, which the automatic switch to the next part needs -->
+        <video id="video" muted playsinline preload="metadata" disablepictureinpicture></video>
+        <canvas id="overlay" aria-hidden="true"></canvas>
+        <div id="stage-msg" class="stage-msg" hidden>
+          <p></p>
+          <button type="button" hidden></button>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button id="play" type="button" class="primary">Play</button>
+        <span class="clock"><span id="clock">--:--:--.---</span> / <span id="duration"></span></span>
+        <input id="seek" type="range" min="0" max="0" step="0.001" value="0" aria-label="Seek">
+        <label class="inline">Rate
+          <select id="rate">
+            <option value="0.25">0.25x</option><option value="0.5">0.5x</option>
+            <option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option>
+          </select>
+        </label>
+      </div>
+
+      <canvas id="timeline" class="timeline" aria-label="Parts and gaps: click to seek, drag to set the export window"></canvas>
+      <p class="muted small hint">Click the strip to seek, drag across it to set the export window. Hatched: no video.
+        Keys: space play/pause, arrows &plusmn;5 s (shift &plusmn;30 s).</p>
+
+      <div class="overlay-controls">
+        <label class="inline">Visibility
+          <input id="vis" type="range" min="0" max="1" step="0.01" value="0.25">
+          <span id="vis-val" class="mono">0.25</span>
+        </label>
+        <label class="inline"><input id="opt-skeleton" type="checkbox" checked> skeleton</label>
+        <label class="inline"><input id="opt-labels" type="checkbox"> labels</label>
+        <label class="inline"><input id="opt-tracks" type="checkbox" checked> all tracks</label>
+        <label class="inline"><input id="opt-zones" type="checkbox" checked> experimental zones</label>
+      </div>
+      <p class="status small"><span id="play-state"></span> <span id="kp-state"></span></p>
+      <label class="behavior-label" for="behavior-state">Behavior analysis · frame window</label>
+      <textarea id="behavior-state" class="behavior-state" rows="8" readonly>Behavior: choose a recorded frame.</textarea>
+
+      <section class="card export">
+        <h2>Export</h2>
+        <div class="row">
+          <label class="inline"><input id="k-video" type="checkbox"> video (single MP4)</label>
+          <label class="inline"><input id="k-frames" type="checkbox"> frames</label>
+          <label class="inline"><input id="k-keypoints" type="checkbox" checked> keypoints</label>
+          <label class="inline">Format
+            <select id="x-format"><option value="parquet">parquet</option><option value="csv">csv</option></select>
+          </label>
+        </div>
+        <label class="inline"><input id="x-controller-overlay" type="checkbox" disabled> Include controller overlay in MP4</label>
+        <label class="inline"><input id="x-keypoints-overlay" type="checkbox" disabled> Include keypoints and skeleton in MP4</label>
+        <div class="row">
+          <label class="inline">From <input id="x-from" class="mono" size="12" placeholder="hh:mm:ss"></label>
+          <label class="inline">To <input id="x-to" class="mono" size="12" placeholder="hh:mm:ss"></label>
+          <button id="x-whole" type="button" class="link">whole recording</button>
+        </div>
+        <p id="estimate" class="msg"></p>
+        <button id="request" type="button" class="primary" disabled>Request export</button>
+        <p id="export-msg" class="msg"></p>
+        <ul id="jobs" class="jobs"></ul>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
