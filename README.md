@@ -1,7 +1,20 @@
-# videoserver MWE — first look
+# MSU Neuro Tracking
 
-A minimal, three-service slice of [`plan.md`](plan.md). Not the full design —
-just enough to see frames + keypoints flowing end to end.
+## About
+
+MSU Neuro Tracking is a video-based animal tracking and experiment recording
+system. It captures frames from a USB camera or a prerecorded video, estimates
+rat pose with a YOLO model, and streams frames and keypoints to experiment
+clients. The controller evaluates the rat's heading relative to a target feeder.
+
+The repository includes a control panel for capture and camera settings, a
+recording pipeline with optional S3 publication, and a web interface for browsing,
+playing back, and exporting archived recordings. Services can run with Docker
+Compose on Linux or natively on Linux, Windows, and macOS.
+
+This work was funded by the Institute for Artificial Intelligence at Lomonosov Moscow State University within the “Development of Invasive Brain–Computer Interfaces” research group.
+
+## Overview
 
 ```
  /dev/video0 ──► server ──┬── WS /control (keypoints, feeders)   ──► controller  → window: arena map + verdict
@@ -463,3 +476,7 @@ Deliberately, to keep the first look small:
 GPU **is** on by default (the plan requires it for the 100 ms target).
 
 Next steps map to `plan.md` phases 0–3.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
